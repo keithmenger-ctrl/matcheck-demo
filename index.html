@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matcheck demo</title>
+<meta name="claude:search" content="Matcheck demo is a phone web app that watches a jiu-jitsu technical stand-up drill and checks stance width against a reference. A person props up the phone for a live hands-free set with spoken cues, or picks a drill clip to analyze, or reviews a training round by marking exchanges on a timeline and choosing one thing to practice. It shows a skeleton overlay, a rep count and a set report on a dark screen. Also called a movement analysis or pose tracking demo.">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Matcheck">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#0e1116">
+
+<style>
+:root{--bg:#0e1116;--card:#171c24;--line:#2a323e;--ink:#eef2f6;--dim:#97a3b3;--go:#3ddc97;--warn:#ffb020;--bad:#ff6b6b;--acc:#4da3ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:0 auto;padding:14px 14px 40px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+button{font:inherit;font-weight:600;color:#06101c;background:var(--acc);border:0;border-radius:12px;padding:13px 16px;min-height:48px;width:100%;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.45}
+select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;min-height:44px}
+.dim{color:var(--dim);font-size:14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.tabs{display:flex;gap:8px;margin-top:12px}
+.tabs button{background:var(--card);color:var(--dim);border:1px solid var(--line);padding:13px 6px;font-size:15px}
+.tabs button.on{background:var(--acc);color:#06101c;border-color:var(--acc)}
+</style>
+<div class="top"><h1>Matcheck</h1><span class="dim">Demo · stance width only</span></div>
+<div class="tabs">
+  <button id="tabLive" class="on" type="button">Live drill</button>
+  <button id="tabClip" type="button">Drill clip</button>
+  <button id="tabFilm" type="button">Film review</button>
+</div>
+
+<style>
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.grid label{font-size:13px;color:var(--dim);display:block}
+.grid select{margin-top:4px}
+ol.how{margin:8px 0 12px;padding-left:20px;font-size:15px}
+ol.how li{margin:3px 0}
+</style>
+<section class="card" id="setup">
+  <h2 id="setupTitle">Technical stand-up · base width</h2>
+  <ol class="how" id="howLive">
+    <li>Prop the phone up. Screen facing you. Whole body in view, feet included.</li>
+    <li>Tap Start. Stand in your finish stance and hold still. That is your reference.</li>
+    <li>Sit down, stand up, hold the finish one second. Repeat.</li>
+  </ol>
+  <ol class="how" id="howClip" hidden>
+    <li>Film from the front. Camera still. Whole body in view.</li>
+    <li>Start the clip standing in your finish stance for two seconds. That is your reference.</li>
+    <li>Then do your stand-ups. Hold each finish one second.</li>
+  </ol>
+  <div class="grid">
+    <label>Reps<select id="reps"><option>5</option><option>10</option><option>12</option></select></label>
+    <label>Voice<select id="voice"><option value="on">On</option><option value="off">Mute</option></select></label>
+    <label>Tolerance<select id="tol"><option value="10">±10%</option><option value="15" selected>±15%</option><option value="20">±20%</option></select></label>
+  </div>
+  <div style="margin-top:12px">
+    <button id="startLive" type="button">Start live drill</button>
+    <div id="clipPick" hidden>
+      <input id="file" type="file" accept="video/*" style="width:100%;color:var(--dim);margin-bottom:10px">
+      <button id="startClip" type="button" disabled>Analyze drill clip</button>
+    </div>
+  </div>
+  <p class="dim" id="setupMsg" style="margin:10px 0 0"></p>
+</section>
+
+<style>
+.stage{position:relative;border-radius:14px;overflow:hidden;background:#000;margin-top:12px}
+.stage video{display:block;width:100%;max-height:68vh;object-fit:contain}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.stage.mirror video,.stage.mirror canvas{transform:scaleX(-1)}
+.hud{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;background:linear-gradient(transparent,rgba(0,0,0,.8));text-align:center}
+.hud .big{font-size:26px;font-weight:800}
+.hud .sub{font-size:14px;color:#d5dde8}
+.count{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.6);border-radius:10px;padding:6px 10px;font-weight:700}
+.live{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.6);border-radius:10px;padding:6px 10px;font-size:13px}
+.live i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:6px}
+</style>
+<section id="run" hidden>
+  <div class="stage" id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    <div class="count" id="count">0 / 5</div>
+    <div class="live" id="liveTag"><i></i>Camera on</div>
+    <div class="hud"><div class="big" id="big">Loading…</div><div class="sub" id="sub"></div></div>
+  </div>
+  <div style="margin-top:10px"><button id="end" class="ghost" type="button">End set</button></div>
+</section>
+
+<style>
+.sum{font-size:22px;font-weight:800;margin:2px 0 10px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{padding:8px 4px;border-top:1px solid var(--line);text-align:left}
+th{color:var(--dim);font-weight:500;font-size:13px}
+td.r,th.r{text-align:right}
+.ok{color:var(--go)}.wide,.narrow{color:var(--warn)}.skip{color:var(--dim)}
+tr.jump{cursor:pointer}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+</style>
+<section class="card" id="report" hidden>
+  <h2>Set report</h2>
+  <div class="sum" id="sum"></div>
+  <div class="dim" id="refLine"></div>
+  <table><thead><tr><th>#</th><th>Time</th><th>Result</th><th class="r">vs reference</th></tr></thead><tbody id="rows"></tbody></table>
+  <p class="dim" id="linkLine" hidden></p>
+  <p class="dim" id="jumpTip" hidden>Tap a row to jump to that finish in the clip.</p>
+  <div class="row2"><button id="copy" class="ghost" type="button">Copy summary</button><button id="again" type="button">New set</button></div>
+  <div style="margin-top:8px"><button id="backFilm" class="ghost" type="button" hidden>Back to film review</button></div>
+  <p class="dim" style="margin:10px 0 0">The app compares ankle spacing to your reference. It does not judge balance, pressure or technique. Your coach decides what is worth correcting.</p>
+</section>
+
+
+<style>
+#film input[type=text]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;min-height:44px}
+.fstage{position:relative;border-radius:14px;overflow:hidden;background:#000;margin-top:12px}
+.fstage video{display:block;width:100%}
+#fTap{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;background:rgba(0,0,0,.25);color:#fff;font-weight:700;padding-top:12px;cursor:crosshair}
+#fDot{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:3px solid #ffd84d;border-radius:50%;pointer-events:none}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.btns.three{grid-template-columns:1fr 1fr 1fr}
+.btns button{padding:10px 6px;font-size:14px;min-height:44px}
+button.on2{border-color:var(--acc);color:var(--acc)}
+.mrow{display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.mrow .tm{font-variant-numeric:tabular-nums;font-weight:700;min-width:44px}
+.mrow .lb{flex:1}
+.chip{font-size:12px;border-radius:999px;padding:2px 8px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.chip.c{color:var(--go);border-color:var(--go)}.chip.p{color:var(--warn);border-color:var(--warn)}.chip.x{text-decoration:line-through}
+.med{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.med p{margin:0 0 8px;font-size:14px;color:var(--dim)}
+.rev{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.rev span{flex:1;font-size:14px}.rev button{width:auto;min-height:40px;padding:8px 12px;font-size:14px}
+label.chk{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin:8px 0}
+label.chk input{width:22px;height:22px;flex:none;margin-top:1px}
+#fReport p{margin:6px 0}
+</style>
+<section id="film" hidden>
+  <div class="card" id="fStart">
+    <h2>Film review · one training round</h2>
+    <ol class="how">
+      <li>Pick one training round. Up to 10 minutes. Everyone in the video has agreed.</li>
+      <li>Tap yourself so the review knows which athlete is you.</li>
+      <li>Mark the exchanges. Replay them. Pick one thing to practice.</li>
+    </ol>
+    <input id="fFile" type="file" accept="video/*" style="width:100%;color:var(--dim)">
+    <p class="dim" id="fStartMsg" style="margin:10px 0 0"></p>
+    <div id="fSaved" hidden><h2 style="margin-top:14px">Saved reviews on this phone</h2><div id="fSavedList"></div><p class="dim" style="margin:8px 0 0">Opening one asks you to pick the same video again. The video itself is never stored.</p></div>
+  </div>
+
+  <div id="fWork" hidden>
+    <div class="fstage" id="fStage">
+      <video id="fVideo" playsinline controls preload="metadata"></video>
+      <div id="fTap" hidden>Tap yourself</div>
+      <div id="fDot" hidden></div>
+    </div>
+    <div class="btns three">
+      <button class="ghost" id="fHalf" type="button">Half speed</button>
+      <button class="ghost" id="fLoop" type="button">Loop replay</button>
+      <button class="ghost" id="fUndo" type="button" disabled>Undo</button>
+    </div>
+
+    <div class="card">
+      <h2>1 · Round and athlete</h2>
+      <div class="dim" id="fTrimLine"></div>
+      <div class="btns"><button class="ghost" id="fTrimA" type="button">Round starts here</button><button class="ghost" id="fTrimB" type="button">Round ends here</button></div>
+      <div style="margin-top:10px"><input type="text" id="fWear" placeholder="What are you wearing? e.g. blue rash guard" maxlength="60"></div>
+      <div class="btns"><button class="ghost" id="fTag" type="button">Tap myself in the video</button>
+        <select id="fAuthor" aria-label="Who is reviewing"><option value="athlete">Reviewing as athlete</option><option value="coach">Reviewing as coach</option></select></div>
+      <div class="dim" id="fMeLine" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2>2 · Mark exchanges</h2>
+      <p class="dim" style="margin:0 0 4px">Pause at the moment, then tap what happened.</p>
+      <div class="btns"><button class="ghost" data-add="feet" type="button">+ I stood up from guard</button><button class="ghost" data-add="pass" type="button">+ My guard was passed</button><button class="ghost" data-add="unclear" type="button">+ Unclear</button><button class="ghost" data-add="note" type="button">+ Note</button></div>
+      <div id="fAI" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+        <h2>AI suggestions · experimental</h2>
+        <label class="chk"><input type="checkbox" id="fConsent"><span>Send still frames from this round, no audio, to Claude through my Claude account. My training partner agreed. Frames are not kept by this page.</span></label>
+        <div class="btns"><button id="fFind" type="button">Find exchanges</button><button class="ghost" id="fCancel" type="button" disabled>Cancel scan</button></div>
+        <p class="dim" id="fAIMsg" style="margin:8px 0 0">Untested accuracy. Every suggestion waits for your review.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3 · Timeline</h2>
+      <div id="fList"></div>
+      <p class="dim" id="fEmpty">No moments yet.</p>
+    </div>
+
+    <div class="card">
+      <h2>4 · What to work on</h2>
+      <div id="fReport"></div>
+      <div class="btns"><button class="ghost" id="fCopy" type="button">Copy summary</button><button class="ghost" id="fClose" type="button">Close review</button></div>
+      <p class="dim" style="margin:10px 0 0">AI and timeline entries are observations. Your coach's judgment is labeled separately.</p>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="history" hidden>
+  <h2>History on this phone</h2>
+  <div id="histList" class="dim"></div>
+  <div style="margin-top:10px"><button id="clearHist" class="ghost" type="button">Clear history</button></div>
+</section>
+
+</main>
+
+<script src="mp/pose.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
+let mode = "live", pose = null, poseReady = null, running = false, busy = false;
+let stream = null, wake = null, clipUrl = null, frameT = 0, startedAt = 0, countdownUntil = 0;
+let eng = null, lastSet = null, voiceOn = true, link = null;
+
+/* ---------- tabs ---------- */
+function setMode(m){
+  if (running) return;
+  if (eng || lastSet) resetRun();
+  mode = m;
+  $("tabLive").classList.toggle("on", m === "live");
+  $("tabClip").classList.toggle("on", m === "clip");
+  $("tabFilm").classList.toggle("on", m === "film");
+  $("film").hidden = m !== "film"; $("setup").hidden = m === "film";
+  if (m === "film") $("history").hidden = true; else renderHistory();
+  if (m !== "live") link = null;
+  $("setupTitle").textContent = link ? "Linked drill · technical stand-up · base width" : "Technical stand-up · base width";
+  $("howLive").hidden = m !== "live"; $("howClip").hidden = m !== "clip";
+  $("startLive").hidden = m !== "live"; $("clipPick").hidden = m !== "clip";
+  $("setupMsg").textContent = "";
+}
+$("tabLive").onclick = () => setMode("live");
+$("tabClip").onclick = () => setMode("clip");
+$("tabFilm").onclick = () => setMode("film");
+$("file").onchange = () => { $("startClip").disabled = !$("file").files.length; };
+
+/* ---------- pose model ---------- */
+function loadPose(){
+  if (poseReady) return poseReady;
+  poseReady = (async () => {
+    if (typeof Pose === "undefined") throw new Error("Pose library did not load");
+    pose = new Pose({ locateFile: f => "mp/" + f });
+    pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, enableSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    pose.onResults(onResults);
+    await pose.initialize();
+  })();
+  poseReady.catch(() => { poseReady = null; });
+  return poseReady;
+}
+
+/* ---------- engine: reference, rep detection, width reading ---------- */
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+function newEngine(goal, tol){
+  return { goal, tol, state: "REF", ref: null, buf: [], attempts: [], upSince: 0, msg: "", lastResult: null, lastResultAt: 0, done: false };
+}
+function sample(lm, W, H, t){
+  const p = i => ({ x: lm[i].x * W, y: lm[i].y * H, v: lm[i].visibility ?? 1 });
+  const ls = p(11), rs = p(12), la = p(27), ra = p(28);
+  const shVis = ls.v > 0.5 && rs.v > 0.5;
+  const inFrame = q => q.y < H * 0.99 && q.y > 0 && q.x > 0 && q.x < W;
+  const ankVis = la.v > 0.55 && ra.v > 0.55 && inFrame(la) && inFrame(ra);
+  const shX = (ls.x + rs.x) / 2, shY = (ls.y + rs.y) / 2, anY = (la.y + ra.y) / 2;
+  const height = anY - shY, shW = Math.abs(ls.x - rs.x);
+  const ratio = height > 1 ? Math.abs(la.x - ra.x) / height : 0;
+  return { t, shX, shY, height, shW, ratio, shVis, ankVis, la, ra };
+}
+function windowOf(buf, t, ms){
+  const w = buf.filter(s => s.t >= t - ms);
+  if (!buf.length || buf[0].t > t - ms || w.length < 4) return null;   // not enough history yet
+  return w;
+}
+function steady(w, scale){
+  const xs = w.map(s => s.shX), ys = w.map(s => s.shY);
+  return (Math.max(...xs) - Math.min(...xs)) < scale * 0.05 && (Math.max(...ys) - Math.min(...ys)) < scale * 0.05;
+}
+function step(e, s, H){
+  e.buf.push(s); while (e.buf.length && e.buf[0].t < s.t - 2500) e.buf.shift();
+  if (e.done) return;
+  if (!s.shVis){ e.msg = "I can't see you. Step into view."; return; }
+
+  if (e.state === "REF"){
+    if (!s.ankVis){ e.msg = "I can't see both feet. Step back."; return; }
+    if (s.height < s.shW * 1.8){ e.msg = "Stand up in your finish stance."; return; }
+    const w = windowOf(e.buf, s.t, 1250);
+    if (!w || !w.every(x => x.ankVis) || !steady(w, s.height)){ e.msg = "Hold your finish stance still."; return; }
+    e.ref = { ratio: median(w.map(x => x.ratio)), shY: median(w.map(x => x.shY)), H: median(w.map(x => x.height)), t: s.t };
+    if (e.ref.ratio < 0.02){ e.ref = null; e.msg = "Feet look together. Set your stance."; return; }
+    e.state = "READY"; e.msg = "Reference set. Sit down and stand up.";
+    emit("ref");
+    return;
+  }
+  const drop = (s.shY - e.ref.shY) / e.ref.H;
+  if (e.state === "READY"){
+    e.msg = e.attempts.length ? "Go again when ready." : "Reference set. Sit down and stand up.";
+    if (drop > 0.35){ e.state = "DOWN"; e.msg = "Down. Stand up and hold."; }
+    return;
+  }
+  if (e.state === "DOWN"){
+    e.msg = "Down. Stand up and hold.";
+    if (drop < 0.14){ e.state = "UP"; e.upSince = s.t; }
+    return;
+  }
+  if (e.state === "UP"){
+    e.msg = "Hold the finish.";
+    if (drop > 0.35){ record(e, s.t, null, "No steady finish"); e.state = "DOWN"; return; }
+    const w = windowOf(e.buf, s.t, 1000);
+    if (w && w[0].t >= e.upSince - 150 && steady(w, e.ref.H)){
+      const good = w.filter(x => x.ankVis);
+      if (good.length >= w.length * 0.7){
+        const diff = (median(good.map(x => x.ratio)) / e.ref.ratio - 1) * 100;
+        record(e, s.t, diff, null); e.state = "READY"; return;
+      }
+    }
+    if (s.t - e.upSince > 3500){
+      const recent = e.buf.filter(x => x.t >= s.t - 1000);
+      const hidden = recent.filter(x => !x.ankVis).length > recent.length * 0.3;
+      record(e, s.t, null, hidden ? "Feet hidden" : "No steady finish"); e.state = "READY";
+    }
+  }
+}
+function record(e, t, diff, skip){
+  let result, cls;
+  if (skip){ result = "Skipped: " + skip.toLowerCase(); cls = "skip"; }
+  else if (diff > e.tol){ result = "Wider than reference"; cls = "wide"; }
+  else if (diff < -e.tol){ result = "Narrower than reference"; cls = "narrow"; }
+  else { result = "Within range"; cls = "ok"; }
+  const a = { t, diff, skip, result, cls };
+  e.attempts.push(a); e.lastResult = a; e.lastResultAt = t;
+  emit("attempt", a);
+  if (e.attempts.filter(x => !x.skip).length >= e.goal){ e.done = true; emit("done"); }
+}
+
+/* ---------- events: voice + HUD ---------- */
+function say(text){
+  if (!voiceOn || mode !== "live" || !("speechSynthesis" in window)) return;
+  try { const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (_){}
+}
+function emit(kind, a){
+  if (kind === "ref") say("Reference set. Begin.");
+  if (kind === "attempt") say(a.skip ? "Skipped. " + a.skip : a.result);
+  if (kind === "done"){ if (mode === "live") setTimeout(() => { say("Set complete"); finish(); }, 1400); }
+  updateCount();
+}
+function updateCount(){
+  if (!eng) return;
+  const readable = eng.attempts.filter(x => !x.skip).length;
+  $("count").textContent = mode === "clip" ? readable + (readable === 1 ? " rep" : " reps") : readable + " / " + eng.goal;
+}
+
+/* ---------- drawing ---------- */
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32],[27,29],[28,30]];
+function draw(lm, s){
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!lm) return;
+  const lw = Math.max(3, W / 160);
+  ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.strokeStyle = "rgba(255,255,255,.85)";
+  for (const [a, b] of BONES){
+    if ((lm[a].visibility ?? 1) < 0.4 || (lm[b].visibility ?? 1) < 0.4) continue;
+    ctx.beginPath(); ctx.moveTo(lm[a].x * W, lm[a].y * H); ctx.lineTo(lm[b].x * W, lm[b].y * H); ctx.stroke();
+  }
+  if (s && s.ankVis){
+    const r = eng && eng.lastResult && frameT - eng.lastResultAt < 2500 ? eng.lastResult : null;
+    ctx.strokeStyle = r ? (r.cls === "ok" ? "#3ddc97" : "#ffb020") : "#4da3ff";
+    ctx.lineWidth = lw * 1.6;
+    ctx.beginPath(); ctx.moveTo(s.la.x, s.la.y); ctx.lineTo(s.ra.x, s.ra.y); ctx.stroke();
+    ctx.fillStyle = ctx.strokeStyle;
+    for (const q of [s.la, s.ra]){ ctx.beginPath(); ctx.arc(q.x, q.y, lw * 2, 0, 6.3); ctx.fill(); }
+  }
+}
+function hud(){
+  if (!eng) return;
+  const big = $("big"), sub = $("sub");
+  const left = countdownUntil - performance.now();
+  if (mode === "live" && left > 0){ big.textContent = Math.ceil(left / 1000); big.className = "big"; sub.textContent = "Get into your finish stance."; return; }
+  const r = eng.lastResult;
+  if (r && frameT - eng.lastResultAt < 2500){
+    big.textContent = r.result; big.className = "big " + r.cls;
+    sub.textContent = r.skip ? "" : (r.diff >= 0 ? "+" : "") + r.diff.toFixed(0) + "% vs reference";
+  } else { big.textContent = eng.msg || "…"; big.className = "big"; sub.textContent = eng.ref ? "" : "Setting reference"; }
+}
+
+/* ---------- frame loop ---------- */
+function onResults(res){
+  const W = video.videoWidth, H = video.videoHeight;
+  if (!W || !eng) return;
+  if (canvas.width !== W){ canvas.width = W; canvas.height = H; }
+  const lm = res.poseLandmarks || null;
+  let s = null;
+  const counting = !(mode === "live" && performance.now() < countdownUntil);
+  if (lm){ s = sample(lm, W, H, frameT); if (counting) step(eng, s, H); }
+  else if (counting && !eng.done) eng.msg = "I can't see you. Step into view.";
+  draw(lm, s); hud();
+}
+async function loop(){
+  if (!running) return;
+  if (!busy && video.readyState >= 2 && !video.paused && !video.ended){
+    busy = true;
+    frameT = mode === "live" ? performance.now() - startedAt : video.currentTime * 1000;
+    try { await pose.send({ image: video }); } catch (err){ console.error(err); }
+    busy = false;
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- start / stop ---------- */
+function readSettings(){
+  voiceOn = $("voice").value === "on";
+  return newEngine(parseInt($("reps").value, 10), parseInt($("tol").value, 10));
+}
+function showRun(isLive){
+  $("setup").hidden = true; $("report").hidden = true; $("history").hidden = true; $("run").hidden = false;
+  $("stage").classList.toggle("mirror", isLive);
+  $("liveTag").hidden = !isLive;
+  $("end").textContent = isLive ? "End set" : "Stop and show report";
+  $("big").textContent = "Loading…"; $("big").className = "big"; $("sub").textContent = "First load can take a few seconds.";
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+function fail(msg){
+  stopAll(); $("run").hidden = true; $("setup").hidden = false; $("setupMsg").textContent = msg; renderHistory();
+}
+$("startLive").onclick = async () => {
+  eng = readSettings(); lastSet = null;
+  if (voiceOn && "speechSynthesis" in window){ try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance("Voice on")); } catch (_){} }
+  showRun(true);
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("no camera"), { name: "NotFoundError" });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+  } catch (err){
+    const denied = err && (err.name === "NotAllowedError" || err.name === "SecurityError");
+    return fail(denied
+      ? "The camera is not available in this view. If you were just asked to allow it, tap Start again. Otherwise open this page in Safari, or use Drill clip."
+      : "No camera found here. Use Drill clip instead.");
+  }
+  try { await loadPose(); } catch (err){ return fail("The movement model could not load. Check your connection and try again."); }
+  video.srcObject = stream; video.controls = false;
+  try { await video.play(); } catch (_){}
+  try { wake = await navigator.wakeLock?.request("screen"); } catch (_){}
+  startedAt = performance.now(); countdownUntil = startedAt + 5000; frameT = 0;
+  eng.msg = "Get into your finish stance.";
+  running = true; updateCount(); loop();
+};
+$("startClip").onclick = async () => {
+  const f = $("file").files[0]; if (!f) return;
+  eng = readSettings(); eng.goal = 9999; lastSet = null;
+  showRun(false);
+  try { await loadPose(); } catch (err){ return fail("The movement model could not load. Check your connection and try again."); }
+  if (clipUrl) URL.revokeObjectURL(clipUrl);
+  clipUrl = URL.createObjectURL(f);
+  video.srcObject = null; video.src = clipUrl; video.controls = false; video.muted = true; video.playbackRate = 1;
+  video.onended = () => { if (running) finish(); };
+  video.onerror = () => fail("This clip will not play here. Export it as an MP4 or MOV and try again.");
+  try { await video.play(); } catch (err){ return fail("This clip will not play here. Export it as an MP4 or MOV and try again."); }
+  frameT = 0; running = true; updateCount(); loop();
+};
+function stopAll(){
+  running = false;
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
+  try { wake && wake.release(); } catch (_){} wake = null;
+  try { "speechSynthesis" in window && speechSynthesis.cancel(); } catch (_){}
+  video.onended = null; video.onerror = null;
+  if (mode === "clip"){ try { video.pause(); } catch (_){} }
+}
+$("end").onclick = () => finish();
+document.addEventListener("visibilitychange", () => { if (document.hidden && running && mode === "live") finish(); });
+
+/* ---------- report ---------- */
+const clock = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+function summaryOf(set){
+  const readable = set.attempts.filter(a => !a.skip), skipped = set.attempts.length - readable.length;
+  if (!set.hadRef) return "No reference set";
+  if (!readable.length) return "No readings" + (skipped ? ", " + skipped + " skipped" : "");
+  const ok = readable.filter(a => a.cls === "ok").length;
+  return ok + " of " + readable.length + " readable finishes within range" + (skipped ? ", " + skipped + " skipped" : "");
+}
+function finish(){
+  if (!eng || lastSet) return;
+  const wasClip = mode === "clip";
+  stopAll();
+  lastSet = { mode, date: new Date().toISOString(), goal: eng.goal, tol: eng.tol, hadRef: !!eng.ref, refRatio: eng.ref ? eng.ref.ratio : null, refT: eng.ref ? eng.ref.t : null, attempts: eng.attempts.map(a => ({ t: a.t, diff: a.diff, skip: a.skip, result: a.result, cls: a.cls })) };
+  $("run").hidden = wasClip ? false : true;
+  if (wasClip){ video.controls = true; $("end").hidden = true; $("big").textContent = ""; $("sub").textContent = ""; ctx.clearRect(0, 0, canvas.width, canvas.height); }
+  if (link && mode === "live"){ lastSet.link = link; }
+  renderReport(lastSet);
+  if (lastSet.link && window.mcFilm){ try { window.mcFilm.onSetDone(lastSet, summaryOf(lastSet)); } catch (_){} }
+  $("linkLine").hidden = !lastSet.link; $("backFilm").hidden = !lastSet.link;
+  if (lastSet.link) $("linkLine").textContent = "Linked to the film moment at " + clock(lastSet.link.t * 1000) + ". A better drill score alone does not show it carries over to rolling.";
+  if (lastSet.hadRef) saveHistory(lastSet);
+  renderHistory();
+}
+function renderReport(set){
+  $("report").hidden = false;
+  $("sum").textContent = summaryOf(set);
+  $("refLine").textContent = set.hadRef
+    ? "Reference width " + (set.refRatio * 100).toFixed(0) + "% of shoulder-to-ankle height · tolerance ±" + set.tol + "%" + (set.mode === "clip" ? " · reference at " + clock(set.refT) : "")
+    : "I never saw a steady finish stance with both feet in view. Check the framing and try again.";
+  const rows = $("rows"); rows.textContent = "";
+  set.attempts.forEach((a, i) => {
+    const tr = document.createElement("tr");
+    const cells = [String(i + 1), clock(a.t), a.result, a.skip ? "–" : (a.diff >= 0 ? "+" : "") + a.diff.toFixed(0) + "%"];
+    cells.forEach((c, j) => { const td = document.createElement("td"); td.textContent = c; if (j === 2) td.className = a.cls; if (j === 3) td.className = "r"; tr.appendChild(td); });
+    if (set.mode === "clip"){ tr.className = "jump"; tr.onclick = () => { try { video.currentTime = Math.max(0, a.t / 1000 - 3); video.play(); } catch (_){} $("stage").scrollIntoView({ behavior: "smooth", block: "start" }); }; }
+    rows.appendChild(tr);
+  });
+  $("jumpTip").hidden = !(set.mode === "clip" && set.attempts.length);
+  $("report").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function textSummary(set){
+  const lines = ["Matcheck demo · technical stand-up · base width", new Date(set.date).toLocaleString() + " · " + (set.mode === "clip" ? "clip" : "live") + " · tolerance ±" + set.tol + "%", summaryOf(set)];
+  set.attempts.forEach((a, i) => lines.push((i + 1) + ". " + clock(a.t) + "  " + a.result + (a.skip ? "" : " (" + (a.diff >= 0 ? "+" : "") + a.diff.toFixed(0) + "%)")));
+  lines.push("App observation only. Not a coach judgment.");
+  return lines.join("\n");
+}
+$("copy").onclick = async () => {
+  if (!lastSet) return;
+  try { await navigator.clipboard.writeText(textSummary(lastSet)); $("copy").textContent = "Copied"; }
+  catch (_){ $("copy").textContent = "Copy not available here"; }
+  setTimeout(() => { $("copy").textContent = "Copy summary"; }, 1800);
+};
+function resetRun(){
+  stopAll(); eng = null; lastSet = null;
+  try { video.pause(); video.removeAttribute("src"); video.load(); } catch (_){}
+  $("end").hidden = false; $("run").hidden = true; $("report").hidden = true; $("setup").hidden = mode === "film";
+}
+$("again").onclick = () => { resetRun(); link = null; $("setupTitle").textContent = "Technical stand-up · base width"; $("setupMsg").textContent = ""; renderHistory(); window.scrollTo({ top: 0 }); };
+$("backFilm").onclick = () => { setMode("film"); window.scrollTo({ top: 0 }); };
+window.mc = {
+  clock,
+  startLinkedDrill(l){ setMode("live"); link = l; $("reps").value = "5"; $("setupTitle").textContent = "Linked drill · technical stand-up · base width"; $("setupMsg").textContent = "From your film moment at " + clock(l.t * 1000) + ". Set a fresh reference facing the camera."; window.scrollTo({ top: 0 }); }
+};
+
+/* ---------- history (this browser only) ---------- */
+const KEY = "matcheck.demo.sets.v1";
+function loadHistory(){ try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (_){ return []; } }
+function saveHistory(set){ try { const h = loadHistory(); h.unshift(set); localStorage.setItem(KEY, JSON.stringify(h.slice(0, 30))); } catch (_){} }
+function renderHistory(){
+  const h = loadHistory(), box = $("histList");
+  $("history").hidden = !h.length || running || mode === "film";
+  box.textContent = "";
+  h.slice(0, 8).forEach(set => { const d = document.createElement("div"); d.style.padding = "6px 0"; d.textContent = new Date(set.date).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + " · " + (set.mode === "clip" ? "clip" : "live") + " · " + summaryOf(set); box.appendChild(d); });
+}
+$("clearHist").onclick = () => { try { localStorage.removeItem(KEY); } catch (_){} renderHistory(); };
+renderHistory();
+
+/* test hook: lets an automated check drive the engine without a camera */
+window.__matcheck = { newEngine, step, summaryOf };
+</script>
+<script src="film.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
